@@ -10,6 +10,7 @@ import (
 
 	as "github.com/aerospike/aerospike-client-go/v8"
 	"github.com/aerospike/tools-common-go/client"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
@@ -451,4 +452,56 @@ func TestAuthModeFromConfigFile(t *testing.T) {
 	af, _, err := loadToolConfig(t, "[cluster]\nauth = \"EXTERNAL_INSECURE\"\n", "")
 	require.NoError(t, err)
 	require.Equal(t, "EXTERNAL_INSECURE", af.AuthMode.String())
+}
+
+// TestNewAerospikeConfigTLSProtocols checks that the --tls-protocols range
+// reaches the client TLS config, so a pinned version is not widened to the
+// default.
+func TestNewAerospikeConfigTLSProtocols(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		give    string
+		wantMin client.TLSProtocol
+		wantMax client.TLSProtocol
+	}{
+		{
+			name:    "default",
+			give:    "",
+			wantMin: tls.VersionTLS12,
+			wantMax: tls.VersionTLS13,
+		},
+		{
+			name:    "pinned to TLS 1.2",
+			give:    "TLSv1.2",
+			wantMin: tls.VersionTLS12,
+			wantMax: tls.VersionTLS12,
+		},
+		{
+			name:    "pinned to TLS 1.3",
+			give:    protocolsTLS13,
+			wantMin: tls.VersionTLS13,
+			wantMax: tls.VersionTLS13,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			af := NewDefaultAerospikeFlags()
+			af.TLSEnable = true
+
+			if tt.give != "" {
+				require.NoError(t, af.TLSProtocols.Set(tt.give))
+			}
+
+			conf := af.NewAerospikeConfig()
+
+			require.NotNil(t, conf.TLS)
+			assert.Equal(t, tt.wantMin, conf.TLS.TLSProtocolsMinVersion)
+			assert.Equal(t, tt.wantMax, conf.TLS.TLSProtocolsMaxVersion)
+		})
+	}
 }
