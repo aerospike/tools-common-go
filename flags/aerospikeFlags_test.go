@@ -448,6 +448,20 @@ func TestAuthModeUsage(t *testing.T) {
 		" authorization based on a certificate. No username needs to be configured.", usage)
 }
 
+// TestTLSProtocolsUsage checks that --help shows the full default range and
+// says how to require TLS 1.3.
+func TestTLSProtocolsUsage(t *testing.T) {
+	t.Parallel()
+
+	f := NewDefaultAerospikeFlags().NewFlagSet(func(str string) string { return str }).Lookup("tls-protocols")
+	require.NotNil(t, f)
+
+	assert.Equal(t, protocolsDefault, f.DefValue)
+	assert.Contains(t, f.Usage, "By default TLS 1.3 is used when the server supports it, otherwise TLS 1.2.")
+	assert.Contains(t, f.Usage, `Use "TLSv1.3" to require TLS 1.3.`)
+	assert.Contains(t, f.Usage, "The enabled versions must form a contiguous range.")
+}
+
 func TestAuthModeFromConfigFile(t *testing.T) {
 	af, _, err := loadToolConfig(t, "[cluster]\nauth = \"EXTERNAL_INSECURE\"\n", "")
 	require.NoError(t, err)
@@ -493,9 +507,7 @@ func TestNewAerospikeConfigTLSProtocols(t *testing.T) {
 			af := NewDefaultAerospikeFlags()
 			af.TLSEnable = true
 
-			if tt.give != "" {
-				require.NoError(t, af.TLSProtocols.Set(tt.give))
-			}
+			require.NoError(t, af.TLSProtocols.Set(tt.give))
 
 			conf := af.NewAerospikeConfig()
 

@@ -6,94 +6,102 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/stretchr/testify/suite"
 )
 
 const (
-	protocolsAll     = "all"
-	protocolsDefault = "+TLSv1.2 +TLSv1.3"
-	protocolsTLS13   = "TLSv1.3"
-	protocolsGap     = "all -TLSv1.2"
-	protocolsGapLow  = "TLSv1 +TLSv1.2"
-	protocolsGapTwo  = "TLSv1 +TLSv1.3"
-	protocolsNone    = "-all"
-	protocolsUnknown = "TLSv1.4"
+	protocolsAll      = "all"
+	protocolsDefault  = "+TLSv1.2 +TLSv1.3"
+	protocolsTLS13    = "TLSv1.3"
+	protocolsGap      = "all -TLSv1.2"
+	protocolsGapLow   = "TLSv1 +TLSv1.2"
+	protocolsGapTwo   = "TLSv1 +TLSv1.3"
+	protocolsNone     = "-all"
+	protocolsUnknown  = "TLSv1.4"
+	protocolsSignOnly = "+"
+	protocolsSSLv2    = "+SSLv2"
+	protocolsSSLv3    = "SSLv3"
+	protocolsOverride = "TLSv1.2 TLSv1.3"
 
 	errGap         = "leave a gap"
 	errNoProtocols = "no TLS protocols enabled"
+	errUnknown     = "unknown protocol version"
 )
-
-type TLSModeTestSuite struct {
-	suite.Suite
-}
 
 func (s *FlagsTestSuite) TestTLSProtocolsFlag() {
 	testCases := []struct {
+		name    string
 		give    string
 		want    TLSProtocolsFlag
 		wantErr string
 	}{
+		{name: "empty selects the default", give: "", want: NewDefaultTLSProtocolsFlag()},
+		{name: "whitespace selects the default", give: "  ", want: NewDefaultTLSProtocolsFlag()},
 		{
-			give: "",
-			want: NewDefaultTLSProtocolsFlag(),
-		},
-		{
-			give: "  ",
-			want: NewDefaultTLSProtocolsFlag(),
-		},
-		{
+			name: "all",
 			give: protocolsAll,
 			want: TLSProtocolsFlag{Min: tls.VersionTLS10, Max: tls.VersionTLS13},
 		},
 		{
+			name: "all without the lowest version",
 			give: "all -TLSv1",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS11, Max: tls.VersionTLS13},
 		},
 		{
+			name: "all without the highest version",
 			give: "all -TLSv1.3",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS10, Max: tls.VersionTLS12},
 		},
 		{
+			name: "only TLS 1.0",
 			give: "+TLSv1",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS10, Max: tls.VersionTLS10},
 		},
 		{
+			name: "only TLS 1.1",
 			give: "+TLSv1.1",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS11, Max: tls.VersionTLS11},
 		},
 		{
+			name: "only TLS 1.2",
 			give: "+TLSv1.2",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS12, Max: tls.VersionTLS12},
 		},
 		{
+			name: "only TLS 1.3 with a plus",
 			give: "+TLSv1.3",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS13, Max: tls.VersionTLS13},
 		},
 		{
+			name: "only TLS 1.3",
 			give: protocolsTLS13,
 			want: TLSProtocolsFlag{Min: tls.VersionTLS13, Max: tls.VersionTLS13},
 		},
 		{
+			name: "default range",
 			give: protocolsDefault,
 			want: TLSProtocolsFlag{Min: tls.VersionTLS12, Max: tls.VersionTLS13},
 		},
 		{
+			name: "none then TLS 1.3",
 			give: "-all +TLSv1.3",
 			want: TLSProtocolsFlag{Min: tls.VersionTLS13, Max: tls.VersionTLS13},
 		},
-		{give: "all -TLSv1.1", wantErr: errGap},
-		{give: protocolsGap, wantErr: errGap},
-		{give: "TLSv1.1 +TLSv1.3", wantErr: errGap},
-		{give: protocolsGapLow, wantErr: errGap},
-		{give: protocolsGapTwo, wantErr: errGap},
-		{give: protocolsNone, wantErr: errNoProtocols},
-		{give: "-TLSv1.2", wantErr: errNoProtocols},
-		{give: protocolsUnknown, wantErr: "unknown protocol version"},
-		{give: "TLSv1.2 TLSv1.3", wantErr: "overrides already set parameters"},
+		{name: "all without TLS 1.1", give: "all -TLSv1.1", wantErr: errGap},
+		{name: "all without TLS 1.2", give: protocolsGap, wantErr: errGap},
+		{name: "TLS 1.1 and 1.3", give: "TLSv1.1 +TLSv1.3", wantErr: errGap},
+		{name: "TLS 1.0 and 1.2", give: protocolsGapLow, wantErr: errGap},
+		{name: "TLS 1.0 and 1.3", give: protocolsGapTwo, wantErr: errGap},
+		{name: "none", give: protocolsNone, wantErr: errNoProtocols},
+		{name: "only a removal", give: "-TLSv1.2", wantErr: errNoProtocols},
+		{name: "unknown version", give: protocolsUnknown, wantErr: errUnknown},
+		{name: "sign without a version", give: protocolsSignOnly, wantErr: `unknown protocol version ""`},
+		{name: "SSLv2", give: protocolsSSLv2, wantErr: "SSLv2 not supported"},
+		{name: "SSLv3", give: protocolsSSLv3, wantErr: "SSLv3 not supported"},
+		{name: "two versions without a sign", give: protocolsOverride, wantErr: "overrides already set parameters"},
 	}
 
 	for _, tc := range testCases {
-		s.Run(tc.give, func() {
+		s.Run(tc.name, func() {
 			var actual TLSProtocolsFlag
 
 			err := actual.Set(tc.give)
@@ -109,12 +117,6 @@ func (s *FlagsTestSuite) TestTLSProtocolsFlag() {
 	}
 }
 
-// In order for 'go test' to run this suite, we need to create
-// a normal test function and pass our suite to suite.Run
-func TestRunTLSModeTestSuite(t *testing.T) {
-	suite.Run(t, new(AuthModeTestSuite))
-}
-
 // TestTLSProtocolsFlagSetErrorKeepsValue checks that a rejected value leaves
 // the flag as it was, so a bad config value cannot half-apply. The starting
 // value is neither the default nor a range any of the inputs would produce,
@@ -123,7 +125,10 @@ func TestTLSProtocolsFlagSetErrorKeepsValue(t *testing.T) {
 	t.Parallel()
 
 	start := TLSProtocolsFlag{Min: tls.VersionTLS11, Max: tls.VersionTLS11}
-	tests := []string{protocolsGap, protocolsGapLow, protocolsGapTwo, protocolsNone, protocolsUnknown}
+	tests := []string{
+		protocolsGap, protocolsGapLow, protocolsGapTwo, protocolsNone, protocolsUnknown,
+		protocolsSignOnly, protocolsSSLv2, protocolsSSLv3, protocolsOverride,
+	}
 
 	for _, give := range tests {
 		t.Run(give, func(t *testing.T) {
@@ -151,7 +156,7 @@ func TestTLSProtocolsFlagString(t *testing.T) {
 			want: protocolsDefault,
 		},
 		{
-			name: protocolsAll,
+			name: "full range",
 			give: TLSProtocolsFlag{Min: tls.VersionTLS10, Max: tls.VersionTLS13},
 			want: protocolsAll,
 		},
@@ -182,7 +187,7 @@ func TestTLSProtocolsFlagString(t *testing.T) {
 		},
 		{
 			name: "unknown min",
-			give: TLSProtocolsFlag{Min: 0, Max: tls.VersionTLS13},
+			give: TLSProtocolsFlag{Min: 0x0200, Max: tls.VersionTLS13},
 			want: "",
 		},
 		{

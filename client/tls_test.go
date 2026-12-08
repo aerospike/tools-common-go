@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/fips140"
 	"crypto/tls"
 	"errors"
 	"net"
@@ -33,28 +34,29 @@ func TestTLSProtocol_String(t *testing.T) {
 	}
 }
 
-const handshakeTimeout = 5 * time.Second
+const (
+	handshakeTimeout   = 5 * time.Second
+	errProtocolVersion = "protocol version not supported"
+)
+
+// handshakeCase is a client range, a server range, and the version the client
+// should negotiate or the error it should get.
+type handshakeCase struct {
+	name          string
+	giveClientMin TLSProtocol
+	giveClientMax TLSProtocol
+	giveServerMin uint16
+	giveServerMax uint16
+	want          uint16
+	wantErr       string
+}
 
 // TestNewGoTLSConfigHandshake checks the version negotiated between a client
 // built from TLSConfig and servers that offer different TLS versions.
 func TestNewGoTLSConfigHandshake(t *testing.T) {
 	t.Parallel()
 
-	certPEM, err := testutils.GenerateCert()
-	require.NoError(t, err)
-
-	serverCert, err := tls.X509KeyPair(certPEM, testutils.KeyFileBytes)
-	require.NoError(t, err)
-
-	tests := []struct {
-		name          string
-		giveClientMin TLSProtocol
-		giveClientMax TLSProtocol
-		giveServerMin uint16
-		giveServerMax uint16
-		want          uint16
-		wantErr       string
-	}{
+	runHandshakeCases(t, []handshakeCase{
 		{
 			name:          "default uses TLS 1.3 when the server offers it",
 			giveClientMin: VersionTLSDefaultMin,
@@ -80,6 +82,14 @@ func TestNewGoTLSConfigHandshake(t *testing.T) {
 			want:          tls.VersionTLS12,
 		},
 		{
+			name:          "default refuses a server without TLS 1.2 or 1.3",
+			giveClientMin: VersionTLSDefaultMin,
+			giveClientMax: VersionTLSDefaultMax,
+			giveServerMin: tls.VersionTLS10,
+			giveServerMax: tls.VersionTLS11,
+			wantErr:       errProtocolVersion,
+		},
+		{
 			name:          "pinning TLS 1.2 stays on TLS 1.2 against a TLS 1.3 server",
 			giveClientMin: tls.VersionTLS12,
 			giveClientMax: tls.VersionTLS12,
@@ -93,9 +103,51 @@ func TestNewGoTLSConfigHandshake(t *testing.T) {
 			giveClientMax: tls.VersionTLS13,
 			giveServerMin: tls.VersionTLS12,
 			giveServerMax: tls.VersionTLS12,
-			wantErr:       "protocol version not supported",
+			wantErr:       errProtocolVersion,
 		},
+	})
+}
+
+// TestNewGoTLSConfigHandshakeLegacy checks that the full range still reaches
+// servers that offer only TLS 1.0 or 1.1. FIPS 140 mode allows only TLS 1.2
+// and 1.3, so the test is skipped there.
+func TestNewGoTLSConfigHandshakeLegacy(t *testing.T) {
+	t.Parallel()
+
+	if fips140.Enabled() {
+		t.Skip("TLS 1.0 and 1.1 are not available in FIPS 140 mode")
 	}
+
+	runHandshakeCases(t, []handshakeCase{
+		{
+			name:          "full range reaches a TLS 1.0 only server",
+			giveClientMin: tls.VersionTLS10,
+			giveClientMax: tls.VersionTLS13,
+			giveServerMin: tls.VersionTLS10,
+			giveServerMax: tls.VersionTLS10,
+			want:          tls.VersionTLS10,
+		},
+		{
+			name:          "full range reaches a TLS 1.1 only server",
+			giveClientMin: tls.VersionTLS10,
+			giveClientMax: tls.VersionTLS13,
+			giveServerMin: tls.VersionTLS11,
+			giveServerMax: tls.VersionTLS11,
+			want:          tls.VersionTLS11,
+		},
+	})
+}
+
+// runHandshakeCases runs each case as a parallel subtest against a server
+// using a freshly generated certificate.
+func runHandshakeCases(t *testing.T, tests []handshakeCase) {
+	t.Helper()
+
+	certPEM, err := testutils.GenerateCert()
+	require.NoError(t, err)
+
+	serverCert, err := tls.X509KeyPair(certPEM, testutils.KeyFileBytes)
+	require.NoError(t, err)
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
