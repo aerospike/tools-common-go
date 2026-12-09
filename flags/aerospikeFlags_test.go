@@ -2,9 +2,11 @@ package flags
 
 import (
 	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -460,6 +462,73 @@ func TestTLSProtocolsUsage(t *testing.T) {
 	assert.Contains(t, f.Usage, "By default TLS 1.3 is used when the server supports it, otherwise TLS 1.2.")
 	assert.Contains(t, f.Usage, `Use "TLSv1.3" to require TLS 1.3.`)
 	assert.Contains(t, f.Usage, "The enabled versions must form a contiguous range.")
+	assert.Contains(t, f.Usage, "An empty value selects the default.")
+}
+
+// TestTLSProtocolsUsageWrapped checks that the Apache URL ends the wrapped
+// usage. WrapString does not count the token that starts a wrapped line, so
+// text after the URL would land on the URL's line and overflow it.
+func TestTLSProtocolsUsageWrapped(t *testing.T) {
+	t.Parallel()
+
+	f := NewDefaultAerospikeFlags().NewFlagSet(DefaultWrapHelpString).Lookup("tls-protocols")
+	require.NotNil(t, f)
+
+	lines := strings.Split(f.Usage, "\n")
+	assert.Equal(t, "https://httpd.apache.org/docs/current/mod/mod_ssl.html#sslprotocol.", lines[len(lines)-1])
+}
+
+// TestTLSProtocolsFromConfigFile checks how a tls-protocols value in a config
+// file is applied. A rejected value fails the config load even with TLS off,
+// because the config file sets every flag whether or not TLS is enabled.
+func TestTLSProtocolsFromConfigFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		give    string
+		wantMin client.TLSProtocol
+		wantMax client.TLSProtocol
+		wantErr string
+	}{
+		{
+			name:    "pinned to TLS 1.3",
+			give:    protocolsTLS13,
+			wantMin: tls.VersionTLS13,
+			wantMax: tls.VersionTLS13,
+		},
+		{
+			name:    "default range",
+			give:    "+TLSv1.2 +TLSv1.3",
+			wantMin: tls.VersionTLS12,
+			wantMax: tls.VersionTLS13,
+		},
+		{
+			name:    "gap",
+			give:    "all -TLSv1.2",
+			wantErr: `TLS protocols "all -TLSv1.2" leave a gap`,
+		},
+		{
+			name:    "no version",
+			give:    "-all",
+			wantErr: `no TLS protocols enabled by "-all"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			af, _, err := loadToolConfig(t, fmt.Sprintf("[cluster]\ntls-protocols = %q\n", tt.give), "")
+
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.False(t, af.TLSEnable)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantMin, af.TLSProtocols.Min)
+			assert.Equal(t, tt.wantMax, af.TLSProtocols.Max)
+		})
+	}
 }
 
 func TestAuthModeFromConfigFile(t *testing.T) {
