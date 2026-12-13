@@ -60,8 +60,14 @@ func (af *AerospikeFlags) NewFlagSet(fmtUsage UsageFormatter) *pflag.FlagSet {
 	f.Var(&af.TLSKeyFile, "tls-keyfile", fmtUsage("The key file used for mutual TLS authentication with Aerospike."))
 	f.Var(&af.TLSKeyFilePass, "tls-keyfile-password", fmtUsage("The password used to decrypt the key file if encrypted."))
 	f.Var(&af.TLSProtocols, "tls-protocols", fmtUsage(
-		"Set the TLS protocol selection criteria. This format is the same as"+
-			" Apache's SSLProtocol documented at https://httpd.apache.org/docs/current/mod/mod_ssl.html#sslprotocol",
+		"Set the TLS protocol selection criteria."+
+			" By default TLS 1.3 is used when the server supports it, otherwise TLS 1.2."+
+			" Use \"TLSv1.3\" to require TLS 1.3. The enabled versions must form a contiguous range."+
+			" An empty value selects the default."+
+			// The URL goes last: WrapString does not count the token that
+			// starts a wrapped line, so text after it would overflow the line.
+			" This format is the same as Apache's SSLProtocol documented at"+
+			" https://httpd.apache.org/docs/current/mod/mod_ssl.html#sslprotocol.",
 	))
 	f.BoolVar(&af.UseServicesAlternate, "services-alternate", false,
 		fmtUsage("Determines if the client should use \"services-alternate\" instead of \"services\""+

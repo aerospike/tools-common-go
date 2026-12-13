@@ -3,10 +3,34 @@ package flags
 import (
 	"crypto/tls"
 	"fmt"
+	"math/bits"
+	"slices"
 	"strings"
 
 	"github.com/aerospike/tools-common-go/client"
 )
+
+// tlsVersions lists the versions --tls-protocols can enable, lowest first.
+var tlsVersions = []client.TLSProtocol{
+	tls.VersionTLS10,
+	tls.VersionTLS11,
+	tls.VersionTLS12,
+	tls.VersionTLS13,
+}
+
+// Bits of the mask Set builds. Each bit's position is the index of its version
+// in tlsVersions.
+const (
+	tlsV1 uint8 = 1 << iota
+	tlsV1_1
+	tlsV1_2
+	tlsV1_3
+
+	tlsAll = tlsV1 | tlsV1_1 | tlsV1_2 | tlsV1_3
+)
+
+// exampleTLSRange is the range the --tls-protocols errors suggest.
+const exampleTLSRange = "+TLSv1.2 +TLSv1.3"
 
 // TLSProtocolsFlag defines a Cobra compatible flag
 // for dealing with tls protocols.
@@ -24,27 +48,18 @@ func NewDefaultTLSProtocolsFlag() TLSProtocolsFlag {
 	}
 }
 
+// Set parses an Apache SSLProtocol-style list into a contiguous version range.
+// An empty or whitespace-only value selects the default. A value that enables
+// no version or leaves a gap is rejected, and on error the flag is unchanged.
 func (flag *TLSProtocolsFlag) Set(val string) error {
-	if val == "" {
+	if strings.TrimSpace(val) == "" {
 		*flag = NewDefaultTLSProtocolsFlag()
 		return nil
 	}
 
-	tlsV1 := uint8(1 << 0)
-	tlsV1_1 := uint8(1 << 1)
-	tlsV1_2 := uint8(1 << 2)
-	tlsV1_3 := uint8(1 << 3)
-	tlsAll := tlsV1 | tlsV1_1 | tlsV1_2 | tlsV1_3
-	tokens := strings.Fields(val)
 	protocols := uint8(0)
-	protocolSlice := []client.TLSProtocol{
-		tls.VersionTLS10,
-		tls.VersionTLS11,
-		tls.VersionTLS12,
-		tls.VersionTLS13,
-	}
 
-	for _, tok := range tokens {
+	for tok := range strings.FieldsSeq(val) {
 		var (
 			sign    byte
 			current uint8
@@ -71,7 +86,7 @@ func (flag *TLSProtocolsFlag) Set(val string) error {
 		case "all":
 			current |= tlsAll
 		default:
-			return fmt.Errorf("unknown protocol version %s", tok)
+			return fmt.Errorf("unknown protocol version %q", tok)
 		}
 
 		switch sign {
@@ -81,39 +96,28 @@ func (flag *TLSProtocolsFlag) Set(val string) error {
 			protocols &= ^current
 		default:
 			if protocols != 0 {
-				return fmt.Errorf("TLS protocol %s overrides already set parameters. Check if a +/- prefix is missing", tok)
+				return fmt.Errorf("TLS protocol %q overrides already set parameters, check if a +/- prefix is missing", tok)
 			}
 
 			protocols = current
 		}
 	}
 
-	if protocols == tlsAll {
-		flag.Min = tls.VersionTLS10
-		flag.Max = tls.VersionTLS13
-
-		return nil
+	if protocols == 0 {
+		return fmt.Errorf("no TLS protocols enabled by %q, enable a range such as %q", val, exampleTLSRange)
 	}
 
-	if (protocols&tlsV1) != 0 && (protocols&tlsV1_2) != 0 {
-		// Since golangs tls.Config only support min and max we cannot specify 1 & 1.2 without 1.1
-		return fmt.Errorf("you may only specify a range of protocols")
+	// Go's tls.Config only takes a minimum and a maximum version, so the
+	// enabled versions must be contiguous.
+	low := bits.TrailingZeros8(protocols)
+	high := bits.Len8(protocols) - 1
+
+	if bits.OnesCount8(protocols) != high-low+1 {
+		return fmt.Errorf("TLS protocols %q leave a gap, use a contiguous range such as %q", val, exampleTLSRange)
 	}
 
-	for i, p := range protocolSlice {
-		if protocols&(1<<i) != 0 {
-			flag.Min = p
-			break
-		}
-	}
-
-	for i := 0; i < len(protocolSlice); i++ {
-		p := protocolSlice[len(protocolSlice)-1-i]
-		if protocols&((1<<(len(protocolSlice)-1))>>i) != 0 {
-			flag.Max = p
-			break
-		}
-	}
+	flag.Min = tlsVersions[low]
+	flag.Max = tlsVersions[high]
 
 	return nil
 }
@@ -122,38 +126,33 @@ func (flag *TLSProtocolsFlag) Type() string {
 	return "\"[[+][-]all] [[+][-]TLSv1] [[+][-]TLSv1.1] [[+][-]TLSv1.2] [[+][-]TLSv1.3]\""
 }
 
+// String returns the range in the form Set accepts, or "" when Min or Max is
+// not a version in tlsVersions or Min is above Max.
 func (flag *TLSProtocolsFlag) String() string {
-	if flag.Min == flag.Max {
-		return strings.Replace(flag.Max.String(), "V", "v", 1)
+	low := slices.Index(tlsVersions, flag.Min)
+	high := slices.Index(tlsVersions, flag.Max)
+
+	if low < 0 || high < low {
+		return ""
 	}
 
-	if flag.Min == tls.VersionTLS10 && flag.Max == tls.VersionTLS13 {
+	switch {
+	case low == high:
+		return protocolName(flag.Min)
+	case low == 0 && high == len(tlsVersions)-1:
 		return "all"
 	}
 
-	protocolSlice := []client.TLSProtocol{
-		tls.VersionTLS10,
-		tls.VersionTLS11,
-		tls.VersionTLS12,
-		tls.VersionTLS13,
-	}
+	protocols := make([]string, 0, high-low+1)
 
-	protocols := []string{}
-	on := false
-
-	for _, p := range protocolSlice {
-		if p == flag.Min {
-			on = true
-		}
-
-		if p == flag.Max {
-			break
-		}
-
-		if on {
-			protocols = append(protocols, "+"+strings.Replace(p.String(), "V", "v", 1))
-		}
+	for _, p := range tlsVersions[low : high+1] {
+		protocols = append(protocols, "+"+protocolName(p))
 	}
 
 	return strings.Join(protocols, " ")
+}
+
+// protocolName returns the name of p as the --tls-protocols flag spells it.
+func protocolName(p client.TLSProtocol) string {
+	return strings.Replace(p.String(), "V", "v", 1)
 }
