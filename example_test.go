@@ -378,10 +378,7 @@ func (s *ConfTestSuite) TestConfigFileTLS() {
 	testCmd, _, asFlags := s.NewTestCmd()
 	expectedClientConf := as.NewClientPolicy()
 
-	expectedServerPool, err := x509.SystemCertPool()
-	if err != nil {
-		s.FailNow("Failed to get system cert pool: %s", err)
-	}
+	expectedServerPool := x509.NewCertPool() // Without the system's CAs.
 
 	s.True(expectedServerPool.AppendCertsFromPEM([]byte(s.rootCATxt)))
 	s.True(expectedServerPool.AppendCertsFromPEM([]byte(s.rootCATxt2)))

@@ -4,6 +4,7 @@ package secretagent
 
 import (
 	"context"
+	"crypto/fips140"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/aerospike/tools-common-go/secretagent/internal/wire"
 )
@@ -33,7 +35,8 @@ var aLongTimeAgo = time.Unix(1, 0)
 // DefaultHost:DefaultPort without TLS.
 type Config struct {
 	// TLS enables TLS when set. It is only valid with ConnectionTypeTCP.
-	// See NewTLSConfig.
+	// See NewTLSConfig. FIPS 140-3 mode needs it, unless the agent is on this
+	// host.
 	TLS *tls.Config
 	// ConnectionType is ConnectionTypeTCP (default) or ConnectionTypeUDS.
 	ConnectionType string
@@ -76,6 +79,10 @@ func NewClient(cfg Config) (*Client, error) {
 		if c.address == "" {
 			c.address = net.JoinHostPort(DefaultHost, strconv.Itoa(DefaultPort))
 		}
+
+		if err := checkFIPS(c.address, c.tlsConfig, fips140.Enabled()); err != nil {
+			return nil, err
+		}
 	case ConnectionTypeUDS:
 		if c.tlsConfig != nil {
 			return nil, fmt.Errorf("%w: TLS over a unix socket", ErrUnsupported)
@@ -99,6 +106,25 @@ func NewClient(cfg Config) (*Client, error) {
 	return c, nil
 }
 
+// checkFIPS refuses a TCP connection without TLS in FIPS 140-3 mode, unless it
+// stays on this host.
+func checkFIPS(address string, tlsConfig *tls.Config, fipsMode bool) error {
+	if !fipsMode || tlsConfig != nil {
+		return nil
+	}
+
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		host = address
+	}
+
+	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
+		return nil
+	}
+
+	return fmt.Errorf("a connection to another host without TLS is %w", ErrFIPSMode)
+}
+
 // GetSecret fetches the value of key in resource. An empty resource is left out
 // of the request, as with a secrets:<key> reference.
 func (c *Client) GetSecret(ctx context.Context, resource, key string) (string, error) {
@@ -107,6 +133,16 @@ func (c *Client) GetSecret(ctx context.Context, resource, key string) (string, e
 	}
 
 	return c.get(ctx, Ref{Resource: resource, Key: key})
+}
+
+// oneLine returns text as it is, or quoted if it has a line break or another
+// control character.
+func oneLine(text string) string {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return strconv.Quote(text)
+	}
+
+	return text
 }
 
 // Resolve returns value unchanged when it is not a secret reference, and the
@@ -189,7 +225,7 @@ func exchange(conn net.Conn, ref Ref) (string, error) {
 			return "", fmt.Errorf("%w: agent error for %s", ErrRequestFailed, ref)
 		}
 
-		return "", fmt.Errorf("%w: agent error for %s: %s", ErrRequestFailed, ref, *res.Error)
+		return "", fmt.Errorf("%w: agent error for %s: %s", ErrRequestFailed, ref, oneLine(*res.Error))
 	}
 
 	if res.SecretValue == "" {

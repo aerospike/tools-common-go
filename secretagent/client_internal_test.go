@@ -48,3 +48,17 @@ func TestExchangeSendFailure(t *testing.T) {
 	require.NotErrorIs(t, err, ErrInvalidConfig)
 	require.ErrorContains(t, err, "send request for secrets:res:key")
 }
+
+func TestCheckFIPS(t *testing.T) {
+	t.Parallel()
+
+	for _, address := range []string{"127.0.0.1:3005", "127.1.2.3:3005", "[::1]:3005", "localhost:3005"} {
+		require.NoError(t, checkFIPS(address, nil, true), address)
+	}
+
+	for _, address := range []string{"10.0.0.5:3005", "agent.example.com:3005", "[2001:db8::5]:3005", "agent"} {
+		require.ErrorIs(t, checkFIPS(address, nil, true), ErrFIPSMode, address)
+		require.NoError(t, checkFIPS(address, &tls.Config{}, true), address)
+		require.NoError(t, checkFIPS(address, nil, false), address)
+	}
+}

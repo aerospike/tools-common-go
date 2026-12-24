@@ -1,6 +1,7 @@
 package flags
 
 import (
+	"crypto/fips140"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/aerospike/tools-common-go/client"
 )
 
 var tlsFileFlagNames = []string{"tls-cafile", "tls-certfile", "tls-keyfile", "tls-capath"}
@@ -212,4 +215,45 @@ func TestTLSFilesInitConfigFiles(t *testing.T) {
 		require.Error(t, err)
 		require.True(t, strings.HasPrefix(err.Error(), "tls-keyfile in config file: "), err.Error())
 	})
+}
+
+// A warning names the TLS options that were given although TLS is off.
+func TestTLSOptionsWithoutTLSAreNamed(t *testing.T) {
+	warningsFor := func(t *testing.T, conf string, args ...string) []string {
+		t.Helper()
+
+		var warnings []string
+
+		af, sa, err := loadToolConfig(t, conf, "", args...)
+		require.NoError(t, err)
+		af.SetWarningHandler(func(msg string) { warnings = append(warnings, msg) })
+		require.NoError(t, af.ResolveSecrets(t.Context(), sa))
+
+		return warnings
+	}
+
+	const off = "TLS is off, since tls-enable isn't set. Ignored: "
+
+	require.Equal(t, []string{off + "--tls-cafile, --tls-protocols, the TLS name in --host"},
+		warningsFor(t, "", "--tls-cafile", "ca.pem", "--tls-protocols", "TLSv1.3", "-h", "db1:tls:4333"))
+	require.Equal(t, []string{off + "tls-capath in config file, tls-name in config file"},
+		warningsFor(t, "[cluster]\ntls-capath = \"/ca\"\ntls-name = \"db\"\n"))
+	require.Empty(t, warningsFor(t, "", "-h", "db1:3000"))
+	require.Empty(t, warningsFor(t, "", "--tls-enable", "--tls-name", "db", "-h", "db1:4333"))
+}
+
+func TestSecretAgentInFIPSMode(t *testing.T) {
+	t.Parallel()
+
+	_, err := (&SecretAgentFlags{Address: "localhost"}).NewClient()
+	require.NoError(t, err)
+
+	_, err = (&SecretAgentFlags{Address: "agent.example.com"}).NewClient()
+	if !fips140.Enabled() {
+		require.NoError(t, err)
+		return
+	}
+
+	require.ErrorIs(t, err, client.ErrFIPSMode)
+	require.ErrorContains(t, err, "use --sa-ca-file")
 }

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/aerospike/tools-common-go/client"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -246,4 +247,27 @@ func (s *HostTestSuite) TestHostTLSPortString() {
 // a normal test function and pass our suite to suite.Run
 func TestRunHostTestSuite(t *testing.T) {
 	suite.Run(t, new(HostTestSuite))
+}
+
+func TestHostIPv6NeedsBrackets(t *testing.T) {
+	t.Parallel()
+
+	for _, host := range []string{
+		"::1", "2001:db8::5", "fe80::1", "fe80::1:3000", "fe80::1%eth0", "::1:tls:3000", "1:2:3:4:5:6:7:8",
+	} {
+		_, err := parseHostTLSPort(host)
+		require.ErrorIs(t, err, errIPv6Brackets, host)
+	}
+
+	for host, want := range map[string]client.HostTLSPort{
+		"[::1]":              {Host: "::1"},
+		"[2001:db8::5]:3000": {Host: "2001:db8::5", Port: 3000},
+		"[::1]:tls:3000":     {Host: "::1", TLSName: "tls", Port: 3000},
+		"db1:tls:3000":       {Host: "db1", TLSName: "tls", Port: 3000},
+		"db1":                {Host: "db1"},
+	} {
+		got, err := parseHostTLSPort(host)
+		require.NoError(t, err, host)
+		require.Equal(t, want, *got, host)
+	}
 }

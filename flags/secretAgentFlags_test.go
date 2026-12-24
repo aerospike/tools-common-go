@@ -318,6 +318,8 @@ func TestSecretAgentFlagsWithoutFlagSet(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "agent:5000", address)
 
+	sa.Address = "localhost" // FIPS mode needs TLS for another host.
+
 	client, err := sa.NewClient()
 	require.NoError(t, err)
 	require.NotNil(t, client)
@@ -716,7 +718,8 @@ func TestSecretAgentFlagUsage(t *testing.T) {
 		},
 		"sa-ca-file": {
 			usage: "Path to a CA certificate file. Enables TLS to the Secret Agent and verifies its certificate" +
-				" against this CA. The agent's hostname or IP address must be in the certificate.",
+				" against this CA. The agent's hostname or IP address must be in the certificate." +
+				" FIPS 140-3 mode needs this, unless the agent is on this host.",
 			def: "none",
 		},
 	}

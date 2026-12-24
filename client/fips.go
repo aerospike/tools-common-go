@@ -1,6 +1,8 @@
 package client
 
 import (
+	"crypto"
+	"crypto/rsa"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -26,6 +28,15 @@ func checkFIPSProtocols(minV TLSProtocol, fipsMode bool) error {
 func checkFIPSAuth(externalInsecure, fipsMode bool) error {
 	if fipsMode && externalInsecure {
 		return fmt.Errorf("auth mode EXTERNAL_INSECURE is %w: use EXTERNAL with TLS", ErrFIPSMode)
+	}
+
+	return nil
+}
+
+// checkFIPSKey refuses an RSA key shorter than minFIPSKeyBits in FIPS 140-3 mode.
+func checkFIPSKey(key crypto.PrivateKey, fipsMode bool) error {
+	if rsaKey, ok := key.(*rsa.PrivateKey); ok && fipsMode && rsaKey.N.BitLen() < minFIPSKeyBits {
+		return fmt.Errorf("a client key of RSA %d is %w: use at least RSA %d", rsaKey.N.BitLen(), ErrFIPSMode, minFIPSKeyBits)
 	}
 
 	return nil

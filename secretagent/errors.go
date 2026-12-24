@@ -16,4 +16,7 @@ var (
 	// ErrInvalidResponse reports a response that breaks the agent protocol or
 	// holds an unusable secret value.
 	ErrInvalidResponse = errors.New("invalid secret agent response")
+	// ErrFIPSMode reports a connection that FIPS 140-3 mode does not allow:
+	// without TLS, to an agent on another host.
+	ErrFIPSMode = errors.New("not allowed in FIPS 140-3 mode")
 )
