@@ -14,7 +14,7 @@ test-e2e:
 
 .PHONY: coverage
 coverage:
-	go test ./... -coverprofile to_filter.cov -coverpkg ./... || true
+	go test ./... -coverprofile to_filter.cov -coverpkg ./...
 	grep -v "test_utils" to_filter.cov > coverage.cov
 	rm to_filter.cov || true
 	go tool cover -func coverage.cov
