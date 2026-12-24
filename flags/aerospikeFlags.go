@@ -36,6 +36,7 @@ func NewDefaultAerospikeFlags() *AerospikeFlags {
 
 // NewFlagSet returns a new pflag.FlagSet with Aerospike flags defined.
 // Values set in the returned FlagSet will be stored in the AerospikeFlags argument.
+// Pass the errors of parsing it through WithoutValue.
 func (af *AerospikeFlags) NewFlagSet(fmtUsage UsageFormatter) *pflag.FlagSet {
 	f := &pflag.FlagSet{}
 	f.VarP(&af.Seeds, "host", "h", fmtUsage("The Aerospike host."))

@@ -99,7 +99,13 @@ func InitConfig(userProvidedCfgFile, instance string, flags *pflag.FlagSet) (str
 		return "", fmt.Errorf("config file %s: %w", file, err)
 	}
 
-	return file, SetFlags(instance, flags)
+	if err := SetFlags(instance, flags); err != nil {
+		return file, err
+	}
+
+	warnIgnoredSettings([]*viper.Viper{viper.GetViper()}, instance, flags)
+
+	return file, nil
 }
 
 // checkDottedSections rejects an instance section whose name has a dot in a
@@ -638,7 +644,8 @@ func isScalar(value any) bool {
 
 // warnIgnoredSettings names what the config files set for a section bound with
 // BindPFlags that has no effect. The files are shared with other tools, which
-// have options that this one doesn't, so that isn't an error.
+// have options that this one doesn't, so that isn't an error. An instance needs a
+// section for one of them, not for each.
 func warnIgnoredSettings(files []*viper.Viper, instance string, flags *pflag.FlagSet) {
 	known := map[string]map[string]bool{}
 
@@ -655,11 +662,15 @@ func warnIgnoredSettings(files []*viper.Viper, instance string, flags *pflag.Fla
 		known[base][key] = true
 	})
 
+	missing, found := make([]string, 0, len(known)), false
+
 	for _, base := range slices.Sorted(maps.Keys(known)) {
-		section, found := base, false
+		section := base
 		if instance != "" {
 			section += "_" + instance
 		}
+
+		missing = append(missing, "["+section+"]")
 
 		for _, file := range files {
 			found = found || isTable(file, section)
@@ -678,10 +689,10 @@ func warnIgnoredSettings(files []*viper.Viper, instance string, flags *pflag.Fla
 					file.ConfigFileUsed(), section, strings.Join(ignored, ", ")))
 			}
 		}
+	}
 
-		if instance != "" && len(files) > 0 && !found {
-			warn(fmt.Sprintf("no config file has a [%s] config section", section))
-		}
+	if instance != "" && len(files) > 0 && len(missing) > 0 && !found {
+		warn(fmt.Sprintf("no config file has a %s config section", strings.Join(missing, " or ")))
 	}
 }
 

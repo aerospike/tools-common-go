@@ -1,6 +1,7 @@
 package flags
 
 import (
+	"crypto/fips140"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -241,16 +242,18 @@ func TestTLSOptionsWithoutTLSAreNamed(t *testing.T) {
 	require.Empty(t, warningsFor(t, "", "--tls-enable", "--tls-name", "db", "-h", "db1:4333"))
 }
 
-func TestCheckFIPSAgent(t *testing.T) {
+func TestSecretAgentInFIPSMode(t *testing.T) {
 	t.Parallel()
 
-	for _, address := range []string{"127.0.0.1:3005", "127.1.2.3:3005", "[::1]:3005", "localhost:3005"} {
-		require.NoError(t, checkFIPSAgent(address, "", true), address)
+	_, err := (&SecretAgentFlags{Address: "localhost"}).NewClient()
+	require.NoError(t, err)
+
+	_, err = (&SecretAgentFlags{Address: "agent.example.com"}).NewClient()
+	if !fips140.Enabled() {
+		require.NoError(t, err)
+		return
 	}
 
-	for _, address := range []string{"10.0.0.5:3005", "agent.example.com:3005", "[2001:db8::5]:3005"} {
-		require.ErrorIs(t, checkFIPSAgent(address, "", true), client.ErrFIPSMode, address)
-		require.NoError(t, checkFIPSAgent(address, "ca.pem", true), address)
-		require.NoError(t, checkFIPSAgent(address, "", false), address)
-	}
+	require.ErrorIs(t, err, client.ErrFIPSMode)
+	require.ErrorContains(t, err, "use --sa-ca-file")
 }

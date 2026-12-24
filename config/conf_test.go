@@ -1361,6 +1361,65 @@ func TestInitConfigFilesNamesMissingInstance(t *testing.T) {
 	require.Empty(t, *warnings)
 }
 
+// One section for the instance is enough.
+func TestInitConfigFilesInstanceOfOneSection(t *testing.T) {
+	system, _ := setupConfigFiles(t)
+	writeConfig(t, system, "[group1_prod]\nstr = \"x\"\n[group2]\nother = 1\n")
+
+	warnings := collectWarnings(t)
+	twoGroups := func() *pflag.FlagSet {
+		flagSet := newGroupFlags(t, "group1", false)
+		other := &pflag.FlagSet{}
+		other.Int("other", 0, "int flag")
+		BindPFlags(other, "group2")
+		flagSet.AddFlagSet(other)
+
+		return flagSet
+	}
+
+	_, err := InitConfigFiles(Files{}, "prod", twoGroups())
+	require.NoError(t, err)
+	require.Empty(t, *warnings)
+
+	Reset()
+
+	_, err = InitConfigFiles(Files{}, "prdo", twoGroups())
+	require.NoError(t, err)
+	require.Equal(t, []string{"no config file has a [group1_prdo] or [group2_prdo] config section"}, *warnings)
+}
+
+func TestInitConfigWarnings(t *testing.T) {
+	system, _ := setupConfigFiles(t)
+	writeConfig(t, system, "[group1]\nstr = \"x\"\ntls-crl-check = true\n")
+
+	warnings := collectWarnings(t)
+
+	_, err := InitConfig(system, "", newGroupFlags(t, "group1", false, "--int", "3"))
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"config file " + system + ": ignored in the [group1] config section," +
+			" since they are not supported here: tls-crl-check",
+	}, *warnings)
+
+	Reset()
+
+	*warnings = nil
+
+	_, err = InitConfig(system, "prod", newGroupFlags(t, "group1", false))
+	require.NoError(t, err)
+	require.Equal(t, []string{"no config file has a [group1_prod] config section"}, *warnings)
+
+	Reset()
+
+	*warnings = nil
+
+	require.NoError(t, os.Remove(system))
+
+	_, err = InitConfig("", "prod", newGroupFlags(t, "group1", false))
+	require.NoError(t, err)
+	require.Empty(t, *warnings, "without a config file")
+}
+
 func TestInitConfigFilesNamesMissingInclude(t *testing.T) {
 	system, _ := setupConfigFiles(t)
 	missing := filepath.Join(t.TempDir(), "missing.conf")

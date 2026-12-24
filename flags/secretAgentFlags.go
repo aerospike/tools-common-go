@@ -1,7 +1,6 @@
 package flags
 
 import (
-	"crypto/fips140"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -97,34 +96,16 @@ func (sf *SecretAgentFlags) NewClient() (*secretagent.Client, error) {
 		return nil, err
 	}
 
-	if fipsErr := checkFIPSAgent(cfg.Address, sf.caFile(), fips140.Enabled()); fipsErr != nil {
-		return nil, fipsErr
-	}
-
 	if cfg.TLS, err = secretagent.NewTLSConfig(secretagent.TLSOptions{CAFile: sf.caFile()}); err != nil {
 		return nil, &caFileError{err: err, label: sf.label(sf.caFileOption()), path: sf.caFile()}
 	}
 
-	return secretagent.NewClient(cfg)
-}
-
-// checkFIPSAgent refuses to fetch a secret without TLS in FIPS 140-3 mode, unless
-// it stays on this host.
-func checkFIPSAgent(address, caFile string, fipsMode bool) error {
-	if !fipsMode || caFile != "" {
-		return nil
+	agent, err := secretagent.NewClient(cfg)
+	if errors.Is(err, secretagent.ErrFIPSMode) {
+		return nil, fmt.Errorf("a Secret Agent on another host without TLS is %w: use --%s", client.ErrFIPSMode, saCAFile)
 	}
 
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
-
-	if ip := net.ParseIP(host); host == "localhost" || (ip != nil && ip.IsLoopback()) {
-		return nil
-	}
-
-	return fmt.Errorf("a Secret Agent on another host without TLS is %w: use --%s", client.ErrFIPSMode, saCAFile)
+	return agent, err
 }
 
 type caFileError struct {
