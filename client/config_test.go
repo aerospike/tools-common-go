@@ -134,8 +134,8 @@ func TestAerospikeConfig_NewTLSConfig(t *testing.T) {
 			Cert:                   cert,
 			Key:                    testutils.KeyFileBytes,
 			KeyPass:                []byte("fakepassphrase"),
-			TLSProtocolsMinVersion: 1,
-			TLSProtocolsMaxVersion: 3,
+			TLSProtocolsMinVersion: tls.VersionTLS12,
+			TLSProtocolsMaxVersion: tls.VersionTLS13,
 		},
 	}
 	expectedServerPool, _ := x509.SystemCertPool()
@@ -246,6 +246,11 @@ func TestLoadServerCertAndKey(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			//nolint:staticcheck // The format is what is tested.
+			if block, _ := pem.Decode(tc.keyFileBytes); block != nil && x509.IsEncryptedPEMBlock(block) {
+				requireFIPSMode(t, false) // TestLoadServerCertAndKeyNotApproved covers FIPS mode.
+			}
+
 			actualOutput, actualError := LoadServerCertAndKey(
 				tc.certFileBytes,
 				tc.keyFileBytes,

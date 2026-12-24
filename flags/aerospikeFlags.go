@@ -46,7 +46,7 @@ func (af *AerospikeFlags) NewFlagSet(fmtUsage UsageFormatter) *pflag.FlagSet {
 		" INTERNAL uses standard user/pass. EXTERNAL uses external methods (like LDAP)"+
 		" which are configured on the server. EXTERNAL requires TLS. EXTERNAL_INSECURE is EXTERNAL"+
 		" without the TLS requirement: without TLS it sends the password in clear, and some tools"+
-		" still refuse it without TLS. PKI requires TLS, and allows TLS authentication and"+
+		" still refuse it without TLS. FIPS 140-3 mode refuses it. PKI requires TLS, and allows TLS authentication and"+
 		" authorization based on a certificate. No username needs to be configured."))
 	f.BoolVar(&af.TLSEnable, "tls-enable", false, fmtUsage("Enable TLS authentication with Aerospike."+
 		" If false, other TLS options are ignored.",
@@ -57,13 +57,15 @@ func (af *AerospikeFlags) NewFlagSet(fmtUsage UsageFormatter) *pflag.FlagSet {
 	f.Var(&af.TLSRootCAFile, "tls-cafile", fmtUsage("The CA used when connecting to Aerospike."))
 	f.Var(&af.TLSRootCAPath, "tls-capath", fmtUsage("A path containing CAs for connecting to Aerospike."))
 	f.Var(&af.TLSCertFile, "tls-certfile", fmtUsage("The certificate file for mutual TLS authentication with Aerospike."))
-	f.Var(&af.TLSKeyFile, "tls-keyfile", fmtUsage("The key file used for mutual TLS authentication with Aerospike."))
+	f.Var(&af.TLSKeyFile, "tls-keyfile", fmtUsage("The key file used for mutual TLS authentication with Aerospike."+
+		" In FIPS 140-3 mode, an encrypted key must be PKCS#8: the traditional PEM format is refused."))
 	f.Var(&af.TLSKeyFilePass, "tls-keyfile-password", fmtUsage("The password used to decrypt the key file if encrypted."))
 	f.Var(&af.TLSProtocols, "tls-protocols", fmtUsage(
 		"Set the TLS protocol selection criteria."+
 			" By default TLS 1.3 is used when the server supports it, otherwise TLS 1.2."+
 			" Use \"TLSv1.3\" to require TLS 1.3. The enabled versions must form a contiguous range."+
 			" An empty value selects the default."+
+			" FIPS 140-3 mode refuses versions below TLS 1.2."+
 			// The URL goes last: WrapString does not count the token that
 			// starts a wrapped line, so text after it would overflow the line.
 			" This format is the same as Apache's SSLProtocol documented at"+

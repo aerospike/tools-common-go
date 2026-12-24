@@ -1,6 +1,7 @@
 package secretagent_test
 
 import (
+	"crypto/fips140"
 	"crypto/tls"
 	"os"
 	"path/filepath"
@@ -53,6 +54,19 @@ func TestNewTLSConfig(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, cfg.Certificates, 1)
 		require.Equal(t, uint16(tls.VersionTLS13), cfg.MinVersion)
+	})
+
+	t.Run("minimum below TLS 1.2", func(t *testing.T) {
+		t.Parallel()
+
+		want := uint16(tls.VersionTLS10)
+		if fips140.Enabled() {
+			want = tls.VersionTLS12
+		}
+
+		cfg, err := secretagent.NewTLSConfig(secretagent.TLSOptions{CAFile: agent.CAFile(), MinVersion: tls.VersionTLS10})
+		require.NoError(t, err)
+		require.Equal(t, want, cfg.MinVersion)
 	})
 
 	invalid := map[string]secretagent.TLSOptions{

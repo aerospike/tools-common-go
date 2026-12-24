@@ -2,6 +2,12 @@
 test:
 	go test -v ./...
 
+# The same tests in FIPS 140-3 mode, which refuses some options, with the
+# validated Go Cryptographic Module, as asconfig and absctl are built.
+.PHONY: test-fips
+test-fips:
+	GOFIPS140=v1.0.0 GODEBUG=fips140=on go test -v ./...
+
 .PHONY: test-e2e
 test-e2e:
 	go test -tags=e2e -race -count=1 -run '^TestE2E' -v ./secretagent/

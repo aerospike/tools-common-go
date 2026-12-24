@@ -3,6 +3,7 @@ package flags
 // Basic imports
 import (
 	"bytes"
+	"crypto/fips140"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -13,6 +14,7 @@ import (
 	"text/template"
 
 	as "github.com/aerospike/aerospike-client-go/v8"
+	"github.com/aerospike/tools-common-go/client"
 	"github.com/aerospike/tools-common-go/config"
 	"github.com/aerospike/tools-common-go/flags"
 	"github.com/aerospike/tools-common-go/testutils"
@@ -361,8 +363,12 @@ func (s *ConfTestSuite) TestConfigFileDefault() {
 
 	actualClientConf, err := aerospikeConf.NewClientPolicy()
 
-	s.NoError(err)
-	s.Equal(expectedClientConf, actualClientConf)
+	if fips140.Enabled() { // The file sets EXTERNAL_INSECURE.
+		s.ErrorIs(err, client.ErrFIPSMode)
+	} else {
+		s.NoError(err)
+		s.Equal(expectedClientConf, actualClientConf)
+	}
 
 	actualClientHosts := aerospikeConf.NewHosts()
 	s.Equal(expectedClientHosts, actualClientHosts)

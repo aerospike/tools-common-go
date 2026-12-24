@@ -1,6 +1,7 @@
 package client
 
 import (
+	"crypto/fips140"
 	"errors"
 
 	as "github.com/aerospike/aerospike-client-go/v8"
@@ -32,6 +33,10 @@ func NewDefaultAerospikeConfig() *AerospikeConfig {
 // NewClientPolicy creates a new Aerospike client policy based on the
 // AerospikeConfig.
 func (ac *AerospikeConfig) NewClientPolicy() (*as.ClientPolicy, error) {
+	if err := checkFIPSAuth(ac.ExternalInsecure, fips140.Enabled()); err != nil {
+		return nil, err
+	}
+
 	if ac.TLS == nil &&
 		(ac.AuthMode == as.AuthModePKI || (ac.AuthMode == as.AuthModeExternal && !ac.ExternalInsecure)) {
 		return nil, errAuthModeNeedsTLS
