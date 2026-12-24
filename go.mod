@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.26.11
 
 require (
-	github.com/aerospike/aerospike-client-go/v8 v8.10.0
+	github.com/aerospike/aerospike-client-go/v8 v8.11.0
 	github.com/docker/docker v28.5.2+incompatible
 	github.com/docker/go-connections v0.8.2
 	github.com/pelletier/go-toml/v2 v2.4.3

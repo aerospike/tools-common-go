@@ -99,22 +99,22 @@ func (af *AerospikeFlags) SetWarningHandler(handler func(msg string)) {
 }
 
 func (af *AerospikeFlags) fetchSecrets(ctx context.Context, sa *SecretAgentFlags) error {
-	var client *secretagent.Client
+	var agent *secretagent.Client
 
 	for _, target := range af.secretTargets() {
 		if !*target.isRef || (strings.HasPrefix(target.name, "tls-") && !af.TLSEnable) {
 			continue
 		}
 
-		if client == nil {
+		if agent == nil {
 			var err error
 
-			if client, err = sa.NewClient(); err != nil {
+			if agent, err = sa.NewClient(); err != nil {
 				return err
 			}
 		}
 
-		secret, err := client.Resolve(ctx, target.ref)
+		secret, err := agent.Resolve(ctx, target.ref)
 		if err != nil {
 			return fmt.Errorf("%s: %w", af.optionLabel(target.name), err)
 		}
@@ -173,7 +173,9 @@ func (af *AerospikeFlags) readTLSFiles() error {
 	texts := af.secretRefs.tlsFileText
 
 	if !af.TLSEnable {
+		af.warnTLSIgnored()
 		clear(texts)
+
 		return nil
 	}
 
@@ -191,6 +193,36 @@ func (af *AerospikeFlags) readTLSFiles() error {
 	}
 
 	return nil
+}
+
+// warnTLSIgnored names the TLS options that were given although TLS is off.
+func (af *AerospikeFlags) warnTLSIgnored() {
+	var given []string
+
+	for _, name := range tlsFileOptions {
+		if _, ok := af.secretRefs.tlsFileText[name]; ok {
+			given = append(given, af.optionLabel(name))
+		}
+	}
+
+	if af.TLSProtocols != NewDefaultTLSProtocolsFlag() {
+		given = append(given, af.optionLabel("tls-protocols"))
+	}
+
+	if af.TLSName != "" {
+		given = append(given, af.optionLabel("tls-name"))
+	}
+
+	for _, seed := range af.Seeds.Seeds {
+		if seed.TLSName != "" {
+			given = append(given, "the TLS name in "+af.optionLabel("host"))
+			break
+		}
+	}
+
+	if len(given) > 0 {
+		af.warn("TLS is off, since tls-enable isn't set. Ignored: " + strings.Join(given, ", "))
+	}
 }
 
 func (af *AerospikeFlags) keyFileGiven() bool {

@@ -1,6 +1,7 @@
 package flags
 
 import (
+	"crypto/fips140"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -371,6 +372,11 @@ func TestAuthModeRequiresTLS(t *testing.T) {
 			require.NoError(t, af.NewFlagSet(DefaultWrapHelpString).Parse(append(tt.args, "-U", "admin", "-P", "admin")))
 
 			policy, err := af.NewAerospikeConfig().NewClientPolicy()
+			if fips140.Enabled() && af.AuthMode == AuthModeExternalInsecure {
+				require.ErrorIs(t, err, client.ErrFIPSMode)
+				return
+			}
+
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 				return
@@ -391,7 +397,12 @@ func TestAuthModeRequiresTLS(t *testing.T) {
 func TestTLSEnableAloneSpeaksTLS(t *testing.T) {
 	t.Parallel()
 
-	for _, mode := range []string{"INTERNAL", "EXTERNAL"} {
+	modes := []string{"EXTERNAL"}
+	if !fips140.Enabled() { // The Go client refuses INTERNAL there, before connecting.
+		modes = append(modes, "INTERNAL")
+	}
+
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 
@@ -446,7 +457,7 @@ func TestAuthModeUsage(t *testing.T) {
 		" INTERNAL uses standard user/pass. EXTERNAL uses external methods (like LDAP)"+
 		" which are configured on the server. EXTERNAL requires TLS. EXTERNAL_INSECURE is EXTERNAL"+
 		" without the TLS requirement: without TLS it sends the password in clear, and some tools"+
-		" still refuse it without TLS. PKI requires TLS, and allows TLS authentication and"+
+		" still refuse it without TLS. FIPS 140-3 mode refuses it. PKI requires TLS, and allows TLS authentication and"+
 		" authorization based on a certificate. No username needs to be configured.", usage)
 }
 

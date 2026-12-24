@@ -5,6 +5,9 @@ on:
       - '*'
   workflow_call:
   
+permissions:
+  contents: read
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -21,6 +24,9 @@ jobs:
     - name: Test with go 
       run: |
         make coverage
+    - name: Test in FIPS 140-3 mode
+      run: |
+        make test-fips
     - name: Upload coverage to Codecov
       uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
       with:

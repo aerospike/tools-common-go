@@ -1,10 +1,23 @@
 package client
 
 import (
+	"crypto/fips140"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"strings"
+)
+
+// minFIPSKeyBits is the smallest RSA key that FIPS 186-5 allows to sign with.
+const minFIPSKeyBits = 2048
+
+var (
+	// ErrNoCACerts is returned if CAs were given, but no certificate is in them.
+	ErrNoCACerts = errors.New("no certificate found in tls-cafile or tls-capath")
+
+	errNoKeyPassword = errors.New("the key file is encrypted, and no password for it was given")
 )
 
 type TLSProtocol uint16
@@ -55,21 +68,24 @@ func NewTLSConfig(rootCA [][]byte, cert, key, keyPass []byte, minV, maxV TLSProt
 	}
 }
 
-// NewGoTLSConfig returns the tls.Config for tc. Without a CA, the server is
-// verified against the system roots.
+// NewGoTLSConfig returns the tls.Config for tc. The server is verified against
+// the CAs of tc and no others, or without any, against the system roots.
 func (tc *TLSConfig) NewGoTLSConfig() (*tls.Config, error) {
-	var (
-		clientPool []tls.Certificate
-		serverPool *x509.CertPool
-		err        error
-	)
+	if err := checkFIPSProtocols(tc.TLSProtocolsMinVersion, fips140.Enabled()); err != nil {
+		return nil, err
+	}
 
-	serverPool = LoadCACerts(tc.RootCA)
+	var clientPool []tls.Certificate
+
+	serverPool, err := newCAPool(tc.RootCA)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(tc.Cert) > 0 || len(tc.Key) > 0 {
 		clientPool, err = LoadServerCertAndKey(tc.Cert, tc.Key, tc.KeyPass)
 		if err != nil {
-			return nil, fmt.Errorf("failed to load client authentication certificate and key `%s`", err)
+			return nil, fmt.Errorf("failed to load client authentication certificate and key `%w`", err)
 		}
 	}
 
@@ -84,8 +100,36 @@ func (tc *TLSConfig) NewGoTLSConfig() (*tls.Config, error) {
 	return tlsConfig, nil
 }
 
-// LoadCACerts returns CA set of certificates (cert pool)
-// reads CA certificate based on the certConfig and adds it to the pool
+// newCAPool returns the CAs to verify the server with. An empty certificate that
+// isn't nil stands for a file or a directory that was given and has nothing in it.
+func newCAPool(certs [][]byte) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	given, found := false, false
+
+	for _, cert := range certs {
+		given = given || cert != nil
+		found = pool.AppendCertsFromPEM(cert) || found
+	}
+
+	switch {
+	case found:
+		return pool, nil
+	case given:
+		// The system roots don't stand in for CAs that were asked for.
+		return nil, ErrNoCACerts
+	}
+
+	system, err := x509.SystemCertPool()
+	if err != nil {
+		return x509.NewCertPool(), nil
+	}
+
+	return system, nil
+}
+
+// LoadCACerts returns the system roots with certsBytes added to them.
+//
+// Deprecated: use NewGoTLSConfig, which trusts only the CAs that it is given.
 func LoadCACerts(certsBytes [][]byte) *x509.CertPool {
 	certificates, err := x509.SystemCertPool()
 	if certificates == nil || err != nil {
@@ -105,35 +149,72 @@ func LoadCACerts(certsBytes [][]byte) *x509.CertPool {
 // returns parsed server certificate
 // if the private key is encrypted, it will be decrypted using key file passphrase
 func LoadServerCertAndKey(certFileBytes, keyFileBytes, keyPassBytes []byte) ([]tls.Certificate, error) {
-	// Decode PEM data
-	keyBlock, _ := pem.Decode(keyFileBytes)
-
+	keyBlock := findKeyBlock(keyFileBytes)
 	if keyBlock == nil {
 		return nil, fmt.Errorf("failed to decode PEM data for key or certificate")
 	}
 
-	// Check and Decrypt the Key Block using passphrase
-	if x509.IsEncryptedPEMBlock(keyBlock) { //nolint:staticcheck // This needs to be addressed by aerospike as multiple projects require this functionality
-		decryptedDERBytes, err := x509.DecryptPEMBlock(keyBlock, keyPassBytes) //nolint:staticcheck // This needs to be addressed by aerospike as multiple projects require this functionality
-		if err != nil {
-			return nil, fmt.Errorf("failed to decrypt PEM Block: `%s`", err)
-		}
-
-		keyBlock.Bytes = decryptedDERBytes
-		keyBlock.Headers = nil
+	keyBlock, err := decryptKeyBlock(keyBlock, keyPassBytes, fips140.Enabled())
+	if errors.Is(err, x509.IncorrectPasswordError) && len(keyPassBytes) == 0 {
+		err = errNoKeyPassword
 	}
 
-	// Encode PEM data
-	keyPEM := pem.EncodeToMemory(keyBlock)
-
-	if keyPEM == nil {
-		return nil, fmt.Errorf("failed to encode PEM data for key or certificate")
-	}
-
-	cert, err := tls.X509KeyPair(certFileBytes, keyPEM)
 	if err != nil {
-		return nil, fmt.Errorf("failed to add certificate and key to the pool: `%s`", err)
+		return nil, fmt.Errorf("failed to decrypt PEM Block: `%w`", err)
+	}
+
+	cert, err := tls.X509KeyPair(certFileBytes, pem.EncodeToMemory(keyBlock))
+	if err != nil {
+		return nil, fmt.Errorf("failed to add certificate and key to the pool: `%w`", err)
+	}
+
+	if err := checkFIPSKey(cert.PrivateKey, fips140.Enabled()); err != nil {
+		return nil, err
 	}
 
 	return []tls.Certificate{cert}, nil
+}
+
+// findKeyBlock returns the first private key in data, or its first block if it
+// has none. Other blocks may come first, such as the parameters of an EC key.
+func findKeyBlock(data []byte) *pem.Block {
+	first, rest := pem.Decode(data)
+
+	for block := first; block != nil; block, rest = pem.Decode(rest) {
+		if strings.HasSuffix(block.Type, "PRIVATE KEY") {
+			return block
+		}
+	}
+
+	return first
+}
+
+// decryptKeyBlock returns a block that tls.X509KeyPair reads.
+func decryptKeyBlock(block *pem.Block, password []byte, fipsMode bool) (*pem.Block, error) {
+	if block.Type == "ENCRYPTED PRIVATE KEY" {
+		der, err := decryptPKCS8(block.Bytes, password, fipsMode)
+		if err != nil {
+			return nil, err
+		}
+
+		return &pem.Block{Type: "PRIVATE KEY", Bytes: der}, nil
+	}
+
+	//nolint:staticcheck // Deprecated as insecure, but people have such keys. Refused in FIPS mode.
+	if !x509.IsEncryptedPEMBlock(block) {
+		return block, nil
+	}
+
+	if fipsMode {
+		return nil, fmt.Errorf("a key encrypted in the traditional PEM format, which uses MD5, is %w, but PKCS#8 is: %s",
+			ErrFIPSMode, convertKeyHint)
+	}
+
+	//nolint:staticcheck // See above.
+	der, err := x509.DecryptPEMBlock(block, password)
+	if err != nil {
+		return nil, err
+	}
+
+	return &pem.Block{Type: block.Type, Bytes: der}, nil
 }

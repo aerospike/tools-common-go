@@ -99,7 +99,13 @@ func InitConfig(userProvidedCfgFile, instance string, flags *pflag.FlagSet) (str
 		return "", fmt.Errorf("config file %s: %w", file, err)
 	}
 
-	return file, SetFlags(instance, flags)
+	if err := SetFlags(instance, flags); err != nil {
+		return file, err
+	}
+
+	warnIgnoredSettings([]*viper.Viper{viper.GetViper()}, instance, flags)
+
+	return file, nil
 }
 
 // checkDottedSections rejects an instance section whose name has a dot in a
@@ -189,8 +195,8 @@ var (
 //
 // The files of a file's [include] section are read right after it: file, then
 // every regular file under directory in name order, without following links to
-// directories. A missing included file is skipped, and an included file more
-// than 3 levels deep is an error. Any other error inside an included
+// directories. A missing included file is skipped, with a warning, and an
+// included file more than 3 levels deep is an error. Any other error inside an included
 // directory, such as an entry that cannot be parsed or a subdirectory that
 // cannot be read, fails the load, where the C tools skip the entry, since it
 // may hold the Secret Agent CA file. Warnings go to SetWarningHandler.
@@ -263,6 +269,11 @@ func (l *configLoader) load(path string, level int, optional bool) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if optional && errors.Is(err, fs.ErrNotExist) {
+			// A default file can be missing. One that another file names is missed.
+			if level > 0 {
+				warnCannotRead(path, err)
+			}
+
 			return nil
 		}
 
@@ -378,8 +389,10 @@ func (l *configLoader) loadDir(from, dir string, level int) error {
 }
 
 func warnCannotRead(path string, err error) {
-	msg := fmt.Sprintf("cannot read config file %s: %s", path, errnoText(err))
+	warn(fmt.Sprintf("cannot read config file %s: %s", path, errnoText(err)))
+}
 
+func warn(msg string) {
 	if warningHandler != nil {
 		warningHandler(msg)
 		return
@@ -549,6 +562,12 @@ func setFlags(instance string, flags *pflag.FlagSet, files []*viper.Viper) error
 			return
 		}
 
+		// An option has a single value, not an array or a table.
+		if value := viper.Get(f.Name); !f.Changed && !isScalar(value) {
+			persistedErr = fmt.Errorf("invalid value for %s in the [%s] config section: expected a single value", key, section)
+			return
+		}
+
 		val := viper.GetString(f.Name)
 
 		// Apply the viper config value to the flag when viper has a value
@@ -564,6 +583,8 @@ func setFlags(instance string, flags *pflag.FlagSet, files []*viper.Viper) error
 			return fmt.Errorf("config file %s: %w", file.ConfigFileUsed(), err)
 		}
 	}
+
+	warnIgnoredSettings(files, instance, flags)
 
 	if files == nil {
 		for base, known := range strictKeys {
@@ -609,6 +630,70 @@ func setConfigFile(index int, file *viper.Viper, instance string, flags *pflag.F
 	}
 
 	return persistedErr
+}
+
+// isScalar is whether a value of a config file is a single one.
+func isScalar(value any) bool {
+	switch value.(type) {
+	case []any, map[string]any:
+		return false
+	default:
+		return true
+	}
+}
+
+// warnIgnoredSettings names what the config files set for a section bound with
+// BindPFlags that has no effect. The files are shared with other tools, which
+// have options that this one doesn't, so that isn't an error. An instance needs a
+// section for one of them, not for each.
+func warnIgnoredSettings(files []*viper.Viper, instance string, flags *pflag.FlagSet) {
+	known := map[string]map[string]bool{}
+
+	flags.VisitAll(func(f *pflag.Flag) {
+		base, key, nested := splitKey(configToFlagMap[f.Name])
+		if !nested || fallbackSections[base] {
+			return
+		}
+
+		if known[base] == nil {
+			known[base] = map[string]bool{}
+		}
+
+		known[base][key] = true
+	})
+
+	missing, found := make([]string, 0, len(known)), false
+
+	for _, base := range slices.Sorted(maps.Keys(known)) {
+		section := base
+		if instance != "" {
+			section += "_" + instance
+		}
+
+		missing = append(missing, "["+section+"]")
+
+		for _, file := range files {
+			found = found || isTable(file, section)
+
+			var ignored []string
+
+			for key, value := range file.GetStringMap(section) {
+				if off := value == false || value == ""; !known[base][key] && !off {
+					ignored = append(ignored, key)
+				}
+			}
+
+			if len(ignored) > 0 {
+				slices.Sort(ignored)
+				warn(fmt.Sprintf("config file %s: ignored in the [%s] config section, since they are not supported here: %s",
+					file.ConfigFileUsed(), section, strings.Join(ignored, ", ")))
+			}
+		}
+	}
+
+	if instance != "" && len(files) > 0 && len(missing) > 0 && !found {
+		warn(fmt.Sprintf("no config file has a %s config section", strings.Join(missing, " or ")))
+	}
 }
 
 func checkKeys(v *viper.Viper, section string, known map[string]bool) error {

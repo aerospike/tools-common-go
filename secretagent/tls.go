@@ -1,6 +1,7 @@
 package secretagent
 
 import (
+	"crypto/fips140"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
@@ -16,7 +17,8 @@ type TLSOptions struct {
 	KeyFile  string
 	// ServerName overrides the name checked against the agent certificate.
 	ServerName string
-	// MinVersion is a crypto/tls version constant. Zero means TLS 1.2.
+	// MinVersion is a crypto/tls version constant. Zero means TLS 1.2. In
+	// FIPS 140-3 mode, anything lower means TLS 1.2 too.
 	MinVersion uint16
 }
 
@@ -51,7 +53,7 @@ func NewTLSConfig(opts TLSOptions) (*tls.Config, error) {
 		MinVersion: tls.VersionTLS12,
 	}
 
-	if opts.MinVersion != 0 {
+	if opts.MinVersion > tls.VersionTLS12 || (opts.MinVersion != 0 && !fips140.Enabled()) {
 		cfg.MinVersion = opts.MinVersion
 	}
 

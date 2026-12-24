@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/aerospike/tools-common-go/client"
 	"github.com/aerospike/tools-common-go/secretagent"
 	"github.com/spf13/pflag"
 )
@@ -71,7 +72,7 @@ func (sf *SecretAgentFlags) NewFlagSet(fmtUsage UsageFormatter) *pflag.FlagSet {
 		" requests, an integer from 1 to 2147483647."))
 	f.Var(sf.value(saCAFile, &sf.CAFile), saCAFile, fmtUsage("Path to a CA certificate file. Enables TLS"+
 		" to the Secret Agent and verifies its certificate against this CA. The agent's hostname or IP address"+
-		" must be in the certificate. (default none)"))
+		" must be in the certificate. FIPS 140-3 mode needs this, unless the agent is on this host. (default none)"))
 	f.Var(sf.value(saLegacyCAFile, &sf.legacyCAFile), saLegacyCAFile, fmtUsage("Same as --sa-ca-file."))
 	_ = f.MarkHidden(saLegacyCAFile)
 
@@ -99,7 +100,12 @@ func (sf *SecretAgentFlags) NewClient() (*secretagent.Client, error) {
 		return nil, &caFileError{err: err, label: sf.label(sf.caFileOption()), path: sf.caFile()}
 	}
 
-	return secretagent.NewClient(cfg)
+	agent, err := secretagent.NewClient(cfg)
+	if errors.Is(err, secretagent.ErrFIPSMode) {
+		return nil, fmt.Errorf("a Secret Agent on another host without TLS is %w: use --%s", client.ErrFIPSMode, saCAFile)
+	}
+
+	return agent, err
 }
 
 type caFileError struct {
