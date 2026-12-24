@@ -5,7 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/des" //nolint:gosec // Reads keys that older OpenSSL versions encrypted. Refused in FIPS mode.
 	"crypto/pbkdf2"
-	"crypto/sha1" //nolint:gosec // The default PRF of PBKDF2, in HMAC, which stays approved.
+	"crypto/sha1" //nolint:gosec // The default PRF of PBKDF2, in HMAC. Refused in FIPS mode.
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
@@ -18,7 +18,8 @@ import (
 
 // convertKeyHint is what turns any key that OpenSSL reads into one that loads,
 // in FIPS mode too.
-const convertKeyHint = "convert it with: openssl pkcs8 -topk8 -v2 aes-256-cbc -in <key file> -out <new key file>"
+const convertKeyHint = "convert it with: openssl pkcs8 -topk8 -v2 aes-256-cbc -v2prf hmacWithSHA256" +
+	" -in <key file> -out <new key file>"
 
 // maxPBKDF2Iterations stops a damaged file from keeping the tool busy for hours.
 // OpenSSL writes 2048 by default.
@@ -148,6 +149,11 @@ func newBlock(params *pbes2Params, password []byte, fipsMode bool) (cipher.Block
 	newHash := prfHash(kdf.PRF.Algorithm)
 	if newHash == nil {
 		return nil, fmt.Errorf("%w (PRF %s): %s", errKeyEncryption, kdf.PRF.Algorithm, convertKeyHint)
+	}
+
+	// SHA-1 isn't in the validated module.
+	if fipsMode && newHash().Size() == sha1.Size {
+		return nil, fmt.Errorf("a PKCS#8 key whose password is hashed with SHA-1 is %w: %s", ErrFIPSMode, convertKeyHint)
 	}
 
 	for _, c := range blockCiphers() {

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/aerospike/tools-common-go/secretagent/internal/wire"
 )
@@ -109,6 +110,16 @@ func (c *Client) GetSecret(ctx context.Context, resource, key string) (string, e
 	return c.get(ctx, Ref{Resource: resource, Key: key})
 }
 
+// oneLine returns text as it is, or quoted if it has a line break or another
+// control character.
+func oneLine(text string) string {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return strconv.Quote(text)
+	}
+
+	return text
+}
+
 // Resolve returns value unchanged when it is not a secret reference, and the
 // fetched secret otherwise. The secret is returned as is and must not be parsed
 // again, for example as an env: or file: value.
@@ -189,7 +200,7 @@ func exchange(conn net.Conn, ref Ref) (string, error) {
 			return "", fmt.Errorf("%w: agent error for %s", ErrRequestFailed, ref)
 		}
 
-		return "", fmt.Errorf("%w: agent error for %s: %s", ErrRequestFailed, ref, *res.Error)
+		return "", fmt.Errorf("%w: agent error for %s: %s", ErrRequestFailed, ref, oneLine(*res.Error))
 	}
 
 	if res.SecretValue == "" {

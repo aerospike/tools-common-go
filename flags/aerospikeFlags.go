@@ -54,7 +54,8 @@ func (af *AerospikeFlags) NewFlagSet(fmtUsage UsageFormatter) *pflag.FlagSet {
 	f.StringVar(&af.TLSName, "tls-name", "", fmtUsage("The server TLS context to use to"+
 		" authenticate the connection to Aerospike.",
 	))
-	f.Var(&af.TLSRootCAFile, "tls-cafile", fmtUsage("The CA used when connecting to Aerospike."))
+	f.Var(&af.TLSRootCAFile, "tls-cafile", fmtUsage("The CA used when connecting to Aerospike."+
+		" With this or --tls-capath, the CAs of the system aren't trusted."))
 	f.Var(&af.TLSRootCAPath, "tls-capath", fmtUsage("A path containing CAs for connecting to Aerospike."))
 	f.Var(&af.TLSCertFile, "tls-certfile", fmtUsage("The certificate file for mutual TLS authentication with Aerospike."))
 	f.Var(&af.TLSKeyFile, "tls-keyfile", fmtUsage("The key file used for mutual TLS authentication with Aerospike."+
@@ -152,11 +153,19 @@ func (af *AerospikeFlags) NewAerospikeConfig() *client.AerospikeConfig {
 	if af.TLSEnable {
 		rootCA := [][]byte{}
 
-		if len(af.TLSRootCAFile) != 0 {
+		// An option that was given isn't nil, even if there is nothing in its file
+		// or directory, which is then an error.
+		if af.TLSRootCAFile != nil {
 			rootCA = append(rootCA, af.TLSRootCAFile)
 		}
 
-		rootCA = append(rootCA, af.TLSRootCAPath...)
+		if af.TLSRootCAPath != nil {
+			rootCA = append(rootCA, af.TLSRootCAPath...)
+
+			if len(af.TLSRootCAPath) == 0 {
+				rootCA = append(rootCA, []byte{})
+			}
+		}
 
 		aerospikeConf.TLS = client.NewTLSConfig(
 			rootCA,

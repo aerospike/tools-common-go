@@ -1,9 +1,12 @@
 package client
 
 import (
+	"crypto/ecdsa"
 	"crypto/fips140"
+	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"math/big"
 	"os"
 	"path/filepath"
 	"testing"
@@ -45,7 +48,6 @@ func TestLoadServerCertAndKeyFormats(t *testing.T) {
 		cert, key, password string
 	}{
 		{"rsa-cert.pem", "rsa-pkcs8-aes256-sha256.pem", testKeyPassword},
-		{"rsa-cert.pem", "rsa-pkcs8-aes128-sha1.pem", testKeyPassword},
 		{"rsa-cert.pem", "rsa-pkcs8-aes192-sha512.pem", testKeyPassword},
 		{"ec-cert.pem", "ec-pkcs8-aes256-sha384-salt8.pem", testKeyPassword},
 		{"ec-cert.pem", "ec-params-then-pkcs8.pem", testKeyPassword},
@@ -68,9 +70,9 @@ func TestLoadServerCertAndKeyFormats(t *testing.T) {
 func TestLoadServerCertAndKeyWrongPassword(t *testing.T) {
 	t.Parallel()
 
-	keys := []string{"rsa-pkcs8-aes256-sha256.pem", "rsa-pkcs8-aes128-sha1.pem"}
+	keys := []string{"rsa-pkcs8-aes256-sha256.pem"}
 	if !fips140.Enabled() {
-		keys = append(keys, "rsa-pkcs8-des3.pem", "rsa-traditional-aes256.pem")
+		keys = append(keys, "rsa-pkcs8-aes128-sha1.pem", "rsa-pkcs8-des3.pem", "rsa-traditional-aes256.pem")
 	}
 
 	for _, key := range keys {
@@ -118,7 +120,7 @@ func TestLoadServerCertAndKeyUnsupported(t *testing.T) {
 func TestLoadServerCertAndKeyNotApproved(t *testing.T) {
 	t.Parallel()
 
-	for _, key := range []string{"rsa-traditional-aes256.pem", "rsa-pkcs8-des3.pem"} {
+	for _, key := range []string{"rsa-traditional-aes256.pem", "rsa-pkcs8-des3.pem", "rsa-pkcs8-aes128-sha1.pem"} {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 
@@ -222,4 +224,18 @@ func TestNewClientPolicyOutsideFIPSMode(t *testing.T) {
 
 	_, err = (&AerospikeConfig{AuthMode: externalAuth, ExternalInsecure: true}).NewClientPolicy()
 	require.NoError(t, err)
+}
+
+func TestCheckFIPSKey(t *testing.T) {
+	t.Parallel()
+
+	rsaKey := func(bits uint) *rsa.PrivateKey {
+		return &rsa.PrivateKey{PublicKey: rsa.PublicKey{N: new(big.Int).Lsh(big.NewInt(1), bits-1), E: 65537}}
+	}
+
+	require.ErrorIs(t, checkFIPSKey(rsaKey(1024), true), ErrFIPSMode)
+	require.ErrorIs(t, checkFIPSKey(rsaKey(2047), true), ErrFIPSMode)
+	require.NoError(t, checkFIPSKey(rsaKey(2048), true))
+	require.NoError(t, checkFIPSKey(rsaKey(1024), false))
+	require.NoError(t, checkFIPSKey(&ecdsa.PrivateKey{}, true))
 }

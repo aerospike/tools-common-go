@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/aerospike/tools-common-go/client"
 )
 
 var tlsFileFlagNames = []string{"tls-cafile", "tls-certfile", "tls-keyfile", "tls-capath"}
@@ -212,4 +214,43 @@ func TestTLSFilesInitConfigFiles(t *testing.T) {
 		require.Error(t, err)
 		require.True(t, strings.HasPrefix(err.Error(), "tls-keyfile in config file: "), err.Error())
 	})
+}
+
+// A warning names the TLS options that were given although TLS is off.
+func TestTLSOptionsWithoutTLSAreNamed(t *testing.T) {
+	warningsFor := func(t *testing.T, conf string, args ...string) []string {
+		t.Helper()
+
+		var warnings []string
+
+		af, sa, err := loadToolConfig(t, conf, "", args...)
+		require.NoError(t, err)
+		af.SetWarningHandler(func(msg string) { warnings = append(warnings, msg) })
+		require.NoError(t, af.ResolveSecrets(t.Context(), sa))
+
+		return warnings
+	}
+
+	const off = "TLS is off, since tls-enable isn't set. Ignored: "
+
+	require.Equal(t, []string{off + "--tls-cafile, --tls-protocols, the TLS name in --host"},
+		warningsFor(t, "", "--tls-cafile", "ca.pem", "--tls-protocols", "TLSv1.3", "-h", "db1:tls:4333"))
+	require.Equal(t, []string{off + "tls-capath in config file, tls-name in config file"},
+		warningsFor(t, "[cluster]\ntls-capath = \"/ca\"\ntls-name = \"db\"\n"))
+	require.Empty(t, warningsFor(t, "", "-h", "db1:3000"))
+	require.Empty(t, warningsFor(t, "", "--tls-enable", "--tls-name", "db", "-h", "db1:4333"))
+}
+
+func TestCheckFIPSAgent(t *testing.T) {
+	t.Parallel()
+
+	for _, address := range []string{"127.0.0.1:3005", "127.1.2.3:3005", "[::1]:3005", "localhost:3005"} {
+		require.NoError(t, checkFIPSAgent(address, "", true), address)
+	}
+
+	for _, address := range []string{"10.0.0.5:3005", "agent.example.com:3005", "[2001:db8::5]:3005"} {
+		require.ErrorIs(t, checkFIPSAgent(address, "", true), client.ErrFIPSMode, address)
+		require.NoError(t, checkFIPSAgent(address, "ca.pem", true), address)
+		require.NoError(t, checkFIPSAgent(address, "", false), address)
+	}
 }

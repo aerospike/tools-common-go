@@ -10,7 +10,15 @@ import (
 	"strings"
 )
 
-var errNoKeyPassword = errors.New("the key file is encrypted, and no password for it was given")
+// minFIPSKeyBits is the smallest RSA key that FIPS 186-5 allows to sign with.
+const minFIPSKeyBits = 2048
+
+var (
+	// ErrNoCACerts is returned if CAs were given, but no certificate is in them.
+	ErrNoCACerts = errors.New("no certificate found in tls-cafile or tls-capath")
+
+	errNoKeyPassword = errors.New("the key file is encrypted, and no password for it was given")
+)
 
 type TLSProtocol uint16
 
@@ -60,20 +68,19 @@ func NewTLSConfig(rootCA [][]byte, cert, key, keyPass []byte, minV, maxV TLSProt
 	}
 }
 
-// NewGoTLSConfig returns the tls.Config for tc. Without a CA, the server is
-// verified against the system roots.
+// NewGoTLSConfig returns the tls.Config for tc. The server is verified against
+// the CAs of tc and no others, or without any, against the system roots.
 func (tc *TLSConfig) NewGoTLSConfig() (*tls.Config, error) {
 	if err := checkFIPSProtocols(tc.TLSProtocolsMinVersion, fips140.Enabled()); err != nil {
 		return nil, err
 	}
 
-	var (
-		clientPool []tls.Certificate
-		serverPool *x509.CertPool
-		err        error
-	)
+	var clientPool []tls.Certificate
 
-	serverPool = LoadCACerts(tc.RootCA)
+	serverPool, err := newCAPool(tc.RootCA)
+	if err != nil {
+		return nil, err
+	}
 
 	if len(tc.Cert) > 0 || len(tc.Key) > 0 {
 		clientPool, err = LoadServerCertAndKey(tc.Cert, tc.Key, tc.KeyPass)
@@ -93,8 +100,36 @@ func (tc *TLSConfig) NewGoTLSConfig() (*tls.Config, error) {
 	return tlsConfig, nil
 }
 
-// LoadCACerts returns CA set of certificates (cert pool)
-// reads CA certificate based on the certConfig and adds it to the pool
+// newCAPool returns the CAs to verify the server with. An empty certificate that
+// isn't nil stands for a file or a directory that was given and has nothing in it.
+func newCAPool(certs [][]byte) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	given, found := false, false
+
+	for _, cert := range certs {
+		given = given || cert != nil
+		found = pool.AppendCertsFromPEM(cert) || found
+	}
+
+	switch {
+	case found:
+		return pool, nil
+	case given:
+		// The system roots don't stand in for CAs that were asked for.
+		return nil, ErrNoCACerts
+	}
+
+	system, err := x509.SystemCertPool()
+	if err != nil {
+		return x509.NewCertPool(), nil
+	}
+
+	return system, nil
+}
+
+// LoadCACerts returns the system roots with certsBytes added to them.
+//
+// Deprecated: use NewGoTLSConfig, which trusts only the CAs that it is given.
 func LoadCACerts(certsBytes [][]byte) *x509.CertPool {
 	certificates, err := x509.SystemCertPool()
 	if certificates == nil || err != nil {
@@ -131,6 +166,10 @@ func LoadServerCertAndKey(certFileBytes, keyFileBytes, keyPassBytes []byte) ([]t
 	cert, err := tls.X509KeyPair(certFileBytes, pem.EncodeToMemory(keyBlock))
 	if err != nil {
 		return nil, fmt.Errorf("failed to add certificate and key to the pool: `%w`", err)
+	}
+
+	if err := checkFIPSKey(cert.PrivateKey, fips140.Enabled()); err != nil {
+		return nil, err
 	}
 
 	return []tls.Certificate{cert}, nil

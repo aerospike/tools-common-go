@@ -1,7 +1,9 @@
 package flags
 
 import (
+	"errors"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,8 +33,19 @@ func NewHostTLSPortSliceFlag() HostTLSPortSliceFlag {
 	}
 }
 
+var errIPv6Brackets = errors.New("an IPv6 address must be in brackets, as in [::1]:3000")
+
 func parseHostTLSPort(v string) (*client.HostTLSPort, error) {
 	host := &client.HostTLSPort{}
+
+	// An IPv6 address needs brackets. The other forms have at most two colons.
+	const maxColons = 2
+
+	address, err := netip.ParseAddr(v)
+	if !strings.HasPrefix(v, "[") && (err == nil && address.Is6() || strings.Count(v, ":") > maxColons) {
+		return host, errIPv6Brackets
+	}
+
 	ipv6HostPattern := `^\[(?P<host>.*)\]`
 	hostPattern := `^(?P<host>[^:]*)` // matched ipv4 and hostname
 	tlsNamePattern := `(?P<tlsName>.*)`

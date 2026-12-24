@@ -138,7 +138,7 @@ func TestAerospikeConfig_NewTLSConfig(t *testing.T) {
 			TLSProtocolsMaxVersion: tls.VersionTLS13,
 		},
 	}
-	expectedServerPool, _ := x509.SystemCertPool()
+	expectedServerPool := x509.NewCertPool() // Without the system's CAs.
 	expectedServerPool.AppendCertsFromPEM(config.TLS.RootCA[0])
 	expectedClientPool, _ := LoadServerCertAndKey(config.TLS.Cert, config.TLS.Key, config.TLS.KeyPass)
 
